@@ -1,0 +1,6 @@
+{
+  "columns": [
+    { "index": 0, "name": "employee_id" },
+    { "index": 1, "name": "hours" }
+  ]
+}

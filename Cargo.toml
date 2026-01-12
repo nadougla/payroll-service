@@ -1,0 +1,10 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/domain",
+  "crates/ports",
+  "crates/application",
+  "crates/engine",
+  "crates/wiring",
+  "crates/adapters/*",
+]

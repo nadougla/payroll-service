@@ -1,0 +1,16 @@
+[package]
+name = "wiring"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+application = { path = "../application" }
+ports = { path = "../ports" }
+
+sinks_meta_stdout = { path = "../adapters/sinks_meta_stdout" }
+sinks_meta_file = { path = "../adapters/sinks_meta_file" }
+
+sinks_result_fs = { path = "../adapters/sinks_result_fs" }
+sinks_result_stdout = { path = "../adapters/sinks_result_stdout" }
+
+template_fs = { path = "../adapters/template_fs" }
