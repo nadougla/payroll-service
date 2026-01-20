@@ -1,155 +1,174 @@
-use std::{env, path::PathBuf, process};
+use clap::{Args, Parser, Subcommand};
+use std::path::{Path, PathBuf};
 
-use wiring::{run_with_sinks, MetaSinkChoice, ResultSinkChoice, RunConfig};
+use wiring::{MetaSinkChoice, ResultSinkChoice, RunConfig, run_with_sinks};
 
-fn usage() {
-    eprintln!("Usage:");
-    eprintln!("  cli \\");
-    eprintln!("    --run-id <id> \\");
-    eprintln!("    --template <path> \\");
-    eprintln!("    --result-file <name> \\");
-    eprintln!("    --meta <stdout|file:PATH> \\");
-    eprintln!("    --result <stdout|fs:DIR>");
-    eprintln!();
-    eprintln!("Examples:");
-    eprintln!("  cli --run-id demo1 --template ./template.json --result-file demo.csv --meta stdout --result stdout");
-    eprintln!("  cli --run-id demo1 --template ./template.json --result-file demo.csv --meta file:./run.log --result fs:./out");
+#[derive(Parser)]
+#[command(name = "Pay Data Processor")]
+#[command(version = "1.0")]
+#[command(
+    about = "Process Source Data to specific output pay data",
+    long_about = "This is a long about message all about running the pay data processor."
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Commands,
 }
 
-fn parse_meta(s: &str) -> Result<MetaSinkChoice, String> {
-    if s == "stdout" {
-        return Ok(MetaSinkChoice::Stdout);
-    }
-    if let Some(rest) = s.strip_prefix("file:") {
-        if rest.trim().is_empty() {
-            return Err("meta sink file:PATH requires a path".to_string());
-        }
-        return Ok(MetaSinkChoice::File {
-            path: PathBuf::from(rest),
-        });
-    }
-    Err(format!("invalid meta sink: {s} (expected stdout or file:PATH)"))
+#[derive(Subcommand)]
+enum Commands {
+    #[command(
+        about = "Execute a payroll export run",
+        long_about = "Execute a full payroll export run using the provided template, sinks, and run identifier."
+    )]
+    Run(RunArgs),
+
+    #[command(
+        about = "Validate parameters",
+        long_about = "Validate the parameters provided for a payroll export run."
+    )]
+    Validate(RunArgs),
 }
 
-fn parse_result(s: &str) -> Result<ResultSinkChoice, String> {
-    if s == "stdout" {
-        return Ok(ResultSinkChoice::Stdout);
-    }
-    if let Some(rest) = s.strip_prefix("fs:") {
-        if rest.trim().is_empty() {
-            return Err("result sink fs:DIR requires a directory".to_string());
-        }
-        return Ok(ResultSinkChoice::Fs {
-            out_dir: PathBuf::from(rest),
-        });
-    }
-    Err(format!("invalid result sink: {s} (expected stdout or fs:DIR)"))
+#[derive(Args)]
+struct RunArgs {
+    #[arg(short = 'i', long)]
+    run_id: String,
+
+    #[arg(short, long)]
+    template: PathBuf,
+
+    #[arg(short, long = "result-name")]
+    result_filename: String,
+
+    #[arg(short, long)]
+    meta: MetaSinkChoice,
+
+    #[arg(short = 'o', long)]
+    result: ResultSinkChoice,
 }
 
-fn main() {
-    let mut args = env::args().skip(1);
+fn validate_template(template: &Path) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    if !template.exists() {
+        return Err("Template file does not exist".into());
+    }
 
-    let mut run_id: Option<String> = None;
-    let mut template_path: Option<PathBuf> = None;
-    let mut result_file: Option<String> = None;
-    let mut meta: Option<MetaSinkChoice> = None;
-    let mut result: Option<ResultSinkChoice> = None;
+    //Check if the template file is a valid file
+    if !template.is_file() {
+        return Err("Template file is not a valid file".into());
+    }
 
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--help" | "-h" => {
-                usage();
-                process::exit(0);
+    Ok(())
+}
+
+fn validate_meta_sink(
+    meta_sink: &MetaSinkChoice,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    match meta_sink {
+        MetaSinkChoice::Stdout => Ok(()),
+        MetaSinkChoice::File { path } => match validate_file_path(path) {
+            Ok(_) => Ok(()),
+            Err(e) => Err(e),
+        },
+    }
+}
+
+fn validate_result_sink(
+    result_sink: &ResultSinkChoice,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    match result_sink {
+        ResultSinkChoice::Stdout => Ok(()),
+        ResultSinkChoice::Fs { out_dir } => match validate_output_dir(out_dir) {
+            Ok(_) => Ok(()),
+            Err(e) => Err(e),
+        },
+    }
+}
+
+fn validate_file_path(path: &Path) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let parent = path.parent().unwrap_or(Path::new("."));
+
+    if parent.exists() && !parent.is_dir() {
+        return Err("Parent path exists but is not a directory".into());
+    }
+
+    if !parent.exists() {
+        std::fs::create_dir_all(parent)?;
+    }
+
+    if path.exists() && !path.is_file() {
+        return Err("Path exists but is not a file".into());
+    }
+
+    Ok(())
+}
+
+fn validate_output_dir(dir: &Path) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    if dir.exists() {
+        if !dir.is_dir() {
+            return Err("Result path exists but is not a directory".into());
+        }
+    } else {
+        std::fs::create_dir_all(dir)?;
+    }
+
+    Ok(())
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let cli = Cli::parse();
+
+    match &cli.command {
+        Commands::Run(run_args) => {
+            let cfg: RunConfig = RunConfig {
+                run_id: String::from(&run_args.run_id),
+                result_filename: String::from(&run_args.result_filename),
+            };
+
+            run_with_sinks(
+                cfg,
+                run_args.template.clone(),
+                run_args.meta.clone(),
+                run_args.result.clone(),
+            )?;
+        }
+        Commands::Validate(run_args) => {
+            let mut failed = false;
+            println!("Validating template...");
+            if let Err(e) = validate_template(&run_args.template) {
+                eprintln!("✖ Template invalid: {e}");
+                failed = true;
+                //return Err(e);
+            } else {
+                println!("✔ Template valid");
             }
-            "--run-id" => {
-                run_id = args.next();
-                if run_id.is_none() {
-                    eprintln!("Error: --run-id requires a value");
-                    usage();
-                    process::exit(2);
-                }
+
+            println!("Validating meta sink...");
+            if let Err(e) = validate_meta_sink(&run_args.meta) {
+                eprintln!("✖ Meta sink invalid: {e}");
+                failed = true;
+                //return Err(e);
+            } else {
+                println!("✔ Meta sink valid");
             }
-            "--template" => {
-                let v = args.next().unwrap_or_else(|| {
-                    eprintln!("Error: --template requires a value");
-                    usage();
-                    process::exit(2);
-                });
-                template_path = Some(PathBuf::from(v));
+
+            println!("Validating result sink...");
+            if let Err(e) = validate_result_sink(&run_args.result) {
+                eprintln!("✖ Result sink invalid: {e}");
+                failed = true;
+                //return Err(e);
+            } else {
+                println!("✔ Result sink valid");
             }
-            "--result-file" => {
-                result_file = args.next();
-                if result_file.is_none() {
-                    eprintln!("Error: --result-file requires a value");
-                    usage();
-                    process::exit(2);
-                }
-            }
-            "--meta" => {
-                let v = args.next().unwrap_or_else(|| {
-                    eprintln!("Error: --meta requires a value");
-                    usage();
-                    process::exit(2);
-                });
-                meta = Some(parse_meta(&v).unwrap_or_else(|e| {
-                    eprintln!("Error: {e}");
-                    usage();
-                    process::exit(2);
-                }));
-            }
-            "--result" => {
-                let v = args.next().unwrap_or_else(|| {
-                    eprintln!("Error: --result requires a value");
-                    usage();
-                    process::exit(2);
-                });
-                result = Some(parse_result(&v).unwrap_or_else(|e| {
-                    eprintln!("Error: {e}");
-                    usage();
-                    process::exit(2);
-                }));
-            }
-            other => {
-                eprintln!("Error: unknown argument '{other}'");
-                usage();
-                process::exit(2);
+
+            if failed {
+                println!("Validation failed.");
+                return Err("Validation failed".into());
+            } else {
+                println!("Validation succeeded.");
             }
         }
     }
 
-    let cfg = RunConfig {
-        run_id: run_id.unwrap_or_else(|| {
-            eprintln!("Error: missing --run-id");
-            usage();
-            process::exit(2);
-        }),
-        result_filename: result_file.unwrap_or_else(|| {
-            eprintln!("Error: missing --result-file");
-            usage();
-            process::exit(2);
-        }),
-    };
-
-    let template_path = template_path.unwrap_or_else(|| {
-        eprintln!("Error: missing --template");
-        usage();
-        process::exit(2);
-    });
-
-    let meta = meta.unwrap_or_else(|| {
-        eprintln!("Error: missing --meta");
-        usage();
-        process::exit(2);
-    });
-
-    let result = result.unwrap_or_else(|| {
-        eprintln!("Error: missing --result");
-        usage();
-        process::exit(2);
-    });
-
-    if let Err(e) = run_with_sinks(cfg, template_path, meta, result) {
-        eprintln!("Error: {e}");
-        process::exit(1);
-    }
+    Ok(())
 }
