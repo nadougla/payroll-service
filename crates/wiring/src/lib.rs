@@ -1,6 +1,6 @@
 pub use application::RunConfig;
 
-use std::{error::Error, path::PathBuf};
+use std::{error::Error, path::PathBuf, str::FromStr};
 
 use application::run_demo;
 use ports::execution_sink::ExecutionSinkPort;
@@ -14,11 +14,13 @@ use sinks_result_stdout::StdoutResultSink;
 
 use template_fs::FsTemplateSource;
 
+#[derive(Clone)]
 pub enum MetaSinkChoice {
     Stdout,
     File { path: PathBuf },
 }
 
+#[derive(Clone)]
 pub enum ResultSinkChoice {
     Stdout,
     Fs { out_dir: PathBuf },
@@ -43,4 +45,52 @@ pub fn run_with_sinks(
     };
 
     run_demo(&cfg, &template_source, meta.as_mut(), result.as_mut())
+}
+
+impl FromStr for MetaSinkChoice {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "stdout" => return Ok(MetaSinkChoice::Stdout),
+            _ => {}
+        }
+
+        if let Some(rest) = s.strip_prefix("file:") {
+            if rest.trim().is_empty() {
+                return Err("meta sink file:PATH requires a path".to_string());
+            }
+            return Ok(MetaSinkChoice::File {
+                path: PathBuf::from(rest),
+            });
+        }
+
+        Err(format!(
+            "invalid meta sink: {s} (expected stdout or file:PATH)"
+        ))
+    }
+}
+
+impl FromStr for ResultSinkChoice {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "stdout" => return Ok(ResultSinkChoice::Stdout),
+            _ => {}
+        }
+
+        if let Some(rest) = s.strip_prefix("fs:") {
+            if rest.trim().is_empty() {
+                return Err("result sink fs:DIR requires a directory".to_string());
+            }
+            return Ok(ResultSinkChoice::Fs {
+                out_dir: PathBuf::from(rest),
+            });
+        }
+
+        Err(format!(
+            "invalid meta sink: {s} (expected stdout or file:PATH)"
+        ))
+    }
 }
