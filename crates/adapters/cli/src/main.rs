@@ -27,7 +27,7 @@ enum Commands {
         about = "Validate parameters",
         long_about = "Validate the parameters provided for a payroll export run."
     )]
-    Validate(RunArgs),
+    Validate(CommonArgs),
 }
 
 #[derive(Args)]
@@ -35,11 +35,17 @@ struct RunArgs {
     #[arg(short = 'i', long)]
     run_id: String,
 
-    #[arg(short, long)]
-    template: PathBuf,
-
     #[arg(short, long = "result-name")]
     result_filename: String,
+
+    #[command(flatten)]
+    common: CommonArgs,
+}
+
+#[derive(Args)]
+struct CommonArgs {
+    #[arg(short, long)]
+    template: PathBuf,
 
     #[arg(short, long)]
     meta: MetaSinkChoice,
@@ -127,9 +133,9 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
             run_with_sinks(
                 cfg,
-                run_args.template.clone(),
-                run_args.meta.clone(),
-                run_args.result.clone(),
+                run_args.common.template.clone(),
+                run_args.common.meta.clone(),
+                run_args.common.result.clone(),
             )?;
         }
         Commands::Validate(run_args) => {
